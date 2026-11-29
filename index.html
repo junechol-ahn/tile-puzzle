@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>타일 퍼즐</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=IBM+Plex+Mono:wght@500&family=Black+Han+Sans&display=swap">
+<style>
+/* Layout: 작업대(tray) 위에 흩어진 조각을 보드 격자로 옮기는 2단 구성. 좁은 화면에선 위아래로 쌓음 */
+:root {
+  --bg: #e9ecef;
+  --surface: #f8f9fa;
+  --ink: #1d2433;
+  --muted: #5d6676;
+  --line: #c5ccd6;
+  --accent: #2f6fde;
+  --good: #1f9d63;
+  --slot: #dde2e8;
+  --font-display: "Black Han Sans", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-body: "Gowun Dodum", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#14171d; --surface:#1c2028; --ink:#e7eaf0; --muted:#98a1b0; --line:#343b47; --accent:#6c9cff; --good:#3cc489; --slot:#232833; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 16px;
+  -webkit-user-select: none; user-select: none;
+}
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; max-width: 1280px; margin: 0 auto 14px; }
+h1 { font-family: var(--font-display); font-weight: 400; font-size: 28px; margin: 0; letter-spacing: .02em; }
+.stats { display: flex; gap: 16px; font-family: var(--font-mono); font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.stats b { color: var(--ink); font-weight: 500; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; align-items: center; }
+button, select {
+  font: inherit; font-size: 14px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; cursor: pointer;
+}
+button:hover, select:hover { border-color: var(--accent); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+#stage { position: relative; max-width: 1280px; margin: 0 auto; display: flex; gap: 20px; align-items: flex-start; }
+#board, #tray { position: relative; flex: none; border-radius: 4px; }
+#board {
+  background-color: var(--slot);
+  background-image:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  outline: 1px solid var(--line);
+}
+#preview { position: absolute; inset: 0; background-size: cover; opacity: 0; transition: opacity .2s; pointer-events: none; }
+#preview.on { opacity: .28; }
+#tray { background: var(--surface); border: 1px dashed var(--line); }
+#tray::before {
+  content: "작업대"; position: absolute; left: 10px; top: 6px; font-size: 12px; color: var(--muted); letter-spacing: .08em;
+}
+#layer { position: absolute; inset: 0; pointer-events: none; }
+.piece {
+  position: absolute; pointer-events: auto; cursor: grab; touch-action: none;
+  background-repeat: no-repeat; box-shadow: 0 1px 3px rgba(0,0,0,.35);
+  transition: box-shadow .12s;
+}
+.piece.drag { cursor: grabbing; box-shadow: 0 8px 18px rgba(0,0,0,.4); transition: none; }
+.piece.placed { cursor: default; box-shadow: none; pointer-events: none; }
+.piece.snap { animation: snap .25s ease-out; }
+@keyframes snap { 0% { filter: brightness(1.5); } 100% { filter: none; } }
+
+#status { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--muted); font-size: 15px; padding: 20px; }
+#clear {
+  position: fixed; inset: 0; display: grid; place-items: center; background: rgba(10,14,22,.55); z-index: 9999;
+}
+#clear .card { background: var(--surface); border-radius: 10px; padding: 28px 32px; text-align: center; max-width: 360px; width: calc(100% - 32px); box-shadow: 0 20px 50px rgba(0,0,0,.35); }
+#clear h2 { font-family: var(--font-display); font-weight: 400; font-size: 34px; margin: 0 0 8px; color: var(--good); }
+#clear p { margin: 0 0 20px; font-family: var(--font-mono); color: var(--muted); }
+#clear .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.note { max-width: 1280px; margin: 14px auto 0; font-size: 13px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .piece.snap { animation: none; } #preview { transition: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>타일 퍼즐</h1>
+  <div class="stats">
+    <span>맞춤 <b id="sPlaced">0</b>/<b id="sTotal">0</b></span>
+    <span>이동 <b id="sMoves">0</b></span>
+    <span>시간 <b id="sTime">00:00</b></span>
+  </div>
+  <div class="controls">
+    <label for="grid" style="font-size:14px;color:var(--muted)">격자</label>
+    <select id="grid">
+      <option value="4">4 × 4</option>
+      <option value="6">6 × 6</option>
+      <option value="8">8 × 8</option>
+      <option value="10" selected>10 × 10</option>
+    </select>
+    <button id="btnPreview" aria-pressed="false">원본 보기</button>
+    <button id="btnShuffle">다시 섞기</button>
+    <button id="btnNew" class="primary">새 그림으로 시작</button>
+  </div>
+</header>
+
+<div id="stage">
+  <div id="board"><div id="preview"></div></div>
+  <div id="tray"></div>
+  <div id="layer"></div>
+  <div id="status" hidden></div>
+</div>
+<p class="note">조각을 끌어서 보드의 원래 자리에 놓으면 고정됩니다. 그림은 클리어하거나 ‘새 그림으로 시작’을 누를 때까지 유지되며, 새로고침해도 진행 상황이 이어집니다.</p>
+
+<div id="clear" hidden>
+  <div class="card">
+    <h2>완성!</h2>
+    <p id="clearInfo"></p>
+    <div class="row">
+      <button id="btnAgain" class="primary">새 그림으로 시작</button>
+      <button id="btnClose">그림 감상하기</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const SRC = 'https://picsum.photos/600';
+  const KEY = 'tile-puzzle-v1';
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), board = $('board'), tray = $('tray'), layer = $('layer'), preview = $('preview');
+
+  // 게임 상태. image는 dataURL로 보관해 같은 그림이 보장되도록 함
+  let S = null;      // { image, imageId, grid, pieces:[{i, placed, x, y, z}], moves, elapsed, done }
+  let els = [];      // piece DOM 요소
+  let geo = null;    // 현재 레이아웃 치수
+  let zTop = 1;
+  let timer = null, tickStart = 0;
+
+  const store = {
+    load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } },
+    save() { try { if (S) localStorage.setItem(KEY, JSON.stringify(S)); } catch {} },
+    clear() { try { localStorage.removeItem(KEY); } catch {} }
+  };
+
+  // ---- 이미지 가져오기: picsum에서 한 번 받아 dataURL로 고정 ----
+  async function fetchImage() {
+    const res = await fetch(SRC + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const idHeader = res.headers.get('picsum-id');
+    const m = res.url.match(/\/id\/(\d+)\//);
+    const imageId = idHeader || (m && m[1]) || null;
+    const blob = await res.blob();
+    const image = await new Promise((ok, err) => {
+      const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = err; r.readAsDataURL(blob);
+    });
+    return { image, imageId };
+  }
+
+  // ---- 레이아웃 ----
+  function layout() {
+    const vw = stage.parentElement.clientWidth - parseFloat(getComputedStyle(document.body).paddingLeft) - parseFloat(getComputedStyle(document.body).paddingRight);
+    const width = Math.min(vw, 1280);
+    const wide = width >= 760;
+    const grid = S ? S.grid : 10;
+    let B;
+    if (wide) B = Math.min(600, Math.floor((width - 20) / 2), Math.floor(window.innerHeight - 140));
+    else B = Math.min(600, width);
+    B = Math.max(200, Math.floor(B / grid) * grid);
+    const cell = B / grid;
+    const trayW = wide ? Math.min(width - B - 20, 640) : B;
+    const trayH = wide ? B : Math.round(B * 1.05);
+    stage.style.flexDirection = wide ? 'row' : 'column';
+    stage.style.width = (wide ? B + 20 + trayW : B) + 'px';
+    stage.style.height = (wide ? B : B + 20 + trayH) + 'px';
+    board.style.width = board.style.height = B + 'px';
+    board.style.backgroundSize = `${cell}px ${cell}px`;
+    tray.style.width = trayW + 'px'; tray.style.height = trayH + 'px';
+    geo = {
+      B, cell, grid,
+      board: { x: 0, y: 0 },
+      tray: wide ? { x: B + 20, y: 0, w: trayW, h: trayH } : { x: 0, y: B + 20, w: trayW, h: trayH },
+      stageW: wide ? B + 20 + trayW : B, stageH: wide ? B : B + 20 + trayH
+    };
+    if (S && els.length === S.pieces.length) render();
+  }
+
+  // 흩어진 조각의 위치는 작업대 기준 0~1 비율로 저장 (화면 크기가 바뀌어도 유지)
+  function loosePx(p) {
+    const t = geo.tray, c = geo.cell;
+    return { x: t.x + p.x * (t.w - c), y: t.y + p.y * (t.h - c) };
+  }
+  function slotPx(i) {
+    return { x: geo.board.x + (i % geo.grid) * geo.cell, y: geo.board.y + Math.floor(i / geo.grid) * geo.cell };
+  }
+
+  function buildPieces() {
+    layer.innerHTML = '';
+    els = S.pieces.map(p => {
+      const d = document.createElement('div');
+      d.className = 'piece';
+      d.dataset.i = p.i;
+      d.style.backgroundImage = `url("${S.image}")`;
+      d.addEventListener('pointerdown', onDown);
+      layer.appendChild(d);
+      return d;
+    });
+    preview.style.backgroundImage = `url("${S.image}")`;
+    zTop = Math.max(1, ...S.pieces.map(p => p.z || 1));
+  }
+
+  function render() {
+    const { cell, grid, B } = geo;
+    S.pieces.forEach((p, k) => {
+      const d = els[k];
+      const pos = p.placed ? slotPx(p.i) : loosePx(p);
+      d.style.width = d.style.height = cell + 'px';
+      d.style.backgroundSize = `${B}px ${B}px`;
+      d.style.backgroundPosition = `${-(p.i % grid) * cell}px ${-Math.floor(p.i / grid) * cell}px`;
+      d.style.transform = `translate(${pos.x}px, ${pos.y}px)`;
+      d.style.zIndex = p.placed ? 0 : (p.z || 1);
+      d.classList.toggle('placed', p.placed);
+    });
+    updateStats();
+  }
+
+  // ---- 드래그 ----
+  let drag = null;
+  function onDown(e) {
+    const d = e.currentTarget, k = +d.dataset.i;
+    const p = S.pieces[k];
+    if (p.placed || S.done) return;
+    e.preventDefault();
+    const r = stage.getBoundingClientRect();
+    const pos = loosePx(p);
+    drag = { d, p, ox: e.clientX - r.left - pos.x, oy: e.clientY - r.top - pos.y, x: pos.x, y: pos.y, id: e.pointerId };
+    d.setPointerCapture(e.pointerId);
+    p.z = ++zTop; d.style.zIndex = 99999;
+    d.classList.add('drag');
+    d.addEventListener('pointermove', onMove);
+    d.addEventListener('pointerup', onUp);
+    d.addEventListener('pointercancel', onUp);
+    startTimer();
+  }
+  function onMove(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const r = stage.getBoundingClientRect(), c = geo.cell;
+    drag.x = clamp(e.clientX - r.left - drag.ox, 0, geo.stageW - c);
+    drag.y = clamp(e.clientY - r.top - drag.oy, 0, geo.stageH - c);
+    drag.d.style.transform = `translate(${drag.x}px, ${drag.y}px)`;
+  }
+  function onUp(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { d, p, x, y } = drag;
+    d.removeEventListener('pointermove', onMove);
+    d.removeEventListener('pointerup', onUp);
+    d.removeEventListener('pointercancel', onUp);
+    d.classList.remove('drag');
+    drag = null;
+    S.moves++;
+    const slot = slotPx(p.i);
+    const tol = geo.cell * 0.4;
+    if (Math.abs(x - slot.x) < tol && Math.abs(y - slot.y) < tol) {
+      p.placed = true;
+      d.classList.add('snap');
+      setTimeout(() => d.classList.remove('snap'), 300);
+    } else {
+      // 놓은 위치를 작업대 비율로 저장 (보드 위에 잘못 놓으면 작업대 가장자리로 밀어냄)
+      const t = geo.tray, c = geo.cell;
+      p.x = clamp((x - t.x) / (t.w - c), 0, 1);
+      p.y = clamp((y - t.y) / (t.h - c), 0, 1);
+    }
+    render();
+    if (S.pieces.every(q => q.placed)) finish();
+    store.save();
+  }
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  // ---- 타이머 & 통계 ----
+  function startTimer() {
+    if (timer || S.done) return;
+    tickStart = performance.now() - S.elapsed * 1000;
+    timer = setInterval(() => { S.elapsed = (performance.now() - tickStart) / 1000; updateStats(); }, 500);
+  }
+  function stopTimer() { clearInterval(timer); timer = null; }
+  const fmt = s => { s = Math.floor(s); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+  function updateStats() {
+    $('sPlaced').textContent = S.pieces.filter(p => p.placed).length;
+    $('sTotal').textContent = S.pieces.length;
+    $('sMoves').textContent = S.moves;
+    $('sTime').textContent = fmt(S.elapsed);
+  }
+  setInterval(() => store.save(), 5000);
+  window.addEventListener('pagehide', () => store.save());
+
+  // ---- 게임 흐름 ----
+  function scatter(grid) {
+    const n = grid * grid;
+    const order = [...Array(n).keys()].sort(() => Math.random() - 0.5);
+    return order.map((i, k) => ({ i, placed: false, x: Math.random(), y: Math.random(), z: k + 1 }))
+      .sort((a, b) => a.i - b.i);
+  }
+  function setupGame(grid) {
+    S.grid = grid; S.pieces = scatter(grid); S.moves = 0; S.elapsed = 0; S.done = false;
+    stopTimer(); $('clear').hidden = true;
+    $('grid').value = String(grid);
+    buildPieces(); layout(); store.save();
+  }
+  function finish() {
+    S.done = true; stopTimer(); store.save();
+    $('clearInfo').textContent = `${S.grid}×${S.grid} · 이동 ${S.moves}회 · ${fmt(S.elapsed)}`;
+    $('clear').hidden = false;
+  }
+
+  function showStatus(msg) { const s = $('status'); s.innerHTML = msg; s.hidden = !msg; }
+
+  async function newImageGame() {
+    stopTimer();
+    $('clear').hidden = true;
+    layer.innerHTML = ''; preview.style.backgroundImage = '';
+    showStatus('새 그림을 불러오는 중…');
+    const grid = +$('grid').value;
+    try {
+      const img = await fetchImage();
+      S = { image: img.image, imageId: img.imageId, grid };
+      showStatus('');
+      setupGame(grid);
+    } catch (err) {
+      showStatus(`그림을 불러오지 못했습니다 (${err.message}).<br>인터넷 연결을 확인한 뒤 ‘새 그림으로 시작’을 눌러 주세요.`);
+    }
+  }
+
+  $('btnNew').onclick = () => { store.clear(); newImageGame(); };
+  $('btnAgain').onclick = () => { store.clear(); newImageGame(); };
+  $('btnClose').onclick = () => { $('clear').hidden = true; };
+  $('btnShuffle').onclick = () => { if (S) setupGame(S.grid); };            // 같은 그림 유지
+  $('grid').onchange = e => { if (S) setupGame(+e.target.value); };         // 같은 그림 유지
+  $('btnPreview').onclick = e => {
+    const on = !preview.classList.contains('on');
+    preview.classList.toggle('on', on); e.currentTarget.setAttribute('aria-pressed', on);
+  };
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(layout, 80); });
+
+  // ---- 시작: 저장된 게임이 있으면 같은 그림으로 이어서 ----
+  const saved = store.load();
+  if (saved && saved.image && Array.isArray(saved.pieces) && !saved.done) {
+    S = saved; $('grid').value = String(S.grid);
+    layout(); buildPieces(); render();
+  } else {
+    layout(); newImageGame();
+  }
+})();
+</script>
+</body>
+</html>
