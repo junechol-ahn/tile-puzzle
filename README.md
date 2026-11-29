@@ -4,7 +4,9 @@
 
 ## 실행
 
-`index.html`을 브라우저로 열면 바로 플레이할 수 있습니다. 빌드나 서버가 필요 없습니다.
+바로 플레이: https://junechol-ahn.github.io/tile-puzzle/
+
+또는 `index.html`을 브라우저로 열면 바로 플레이할 수 있습니다. 빌드나 서버가 필요 없습니다.
 
 ## 규칙
 
