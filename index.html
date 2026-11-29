@@ -58,7 +58,8 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
   outline: 1px solid var(--line);
 }
 #preview { position: absolute; inset: 0; background-size: cover; opacity: 0; transition: opacity .2s; pointer-events: none; }
-#preview.on { opacity: .28; }
+#preview.on { opacity: 1; }
+button:disabled { opacity: .5; cursor: not-allowed; border-color: var(--line); }
 #tray { background: var(--surface); border: 1px dashed var(--line); }
 #tray::before {
   content: "작업대"; position: absolute; left: 10px; top: 6px; font-size: 12px; color: var(--muted); letter-spacing: .08em;
@@ -95,15 +96,7 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
     <span>시간 <b id="sTime">00:00</b></span>
   </div>
   <div class="controls">
-    <label for="grid" style="font-size:14px;color:var(--muted)">격자</label>
-    <select id="grid">
-      <option value="4">4 × 4</option>
-      <option value="6">6 × 6</option>
-      <option value="8">8 × 8</option>
-      <option value="10" selected>10 × 10</option>
-    </select>
-    <button id="btnPreview" aria-pressed="false">원본 보기</button>
-    <button id="btnShuffle">다시 섞기</button>
+    <button id="btnPreview">원본보기 : 3회 남음</button>
     <button id="btnNew" class="primary">새 그림으로 시작</button>
   </div>
 </header>
@@ -131,6 +124,9 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
 (() => {
   const SRC = 'https://picsum.photos/600';
   const KEY = 'tile-puzzle-v1';
+  const GRID = 6;          // 항상 6×6
+  const PEEKS = 3;         // 원본보기 횟수
+  const PEEK_MS = 3000;    // 원본이 보이는 시간
   const $ = id => document.getElementById(id);
   const stage = $('stage'), board = $('board'), tray = $('tray'), layer = $('layer'), preview = $('preview');
 
@@ -166,7 +162,7 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
     const vw = stage.parentElement.clientWidth - parseFloat(getComputedStyle(document.body).paddingLeft) - parseFloat(getComputedStyle(document.body).paddingRight);
     const width = Math.min(vw, 1280);
     const wide = width >= 760;
-    const grid = S ? S.grid : 10;
+    const grid = GRID;
     let B;
     if (wide) B = Math.min(600, Math.floor((width - 20) / 2), Math.floor(window.innerHeight - 140));
     else B = Math.min(600, width);
@@ -307,11 +303,11 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
   function setupGame(grid) {
     S.grid = grid; S.pieces = scatter(grid); S.moves = 0; S.elapsed = 0; S.done = false;
     stopTimer(); $('clear').hidden = true;
-    $('grid').value = String(grid);
+    S.peeks = PEEKS; hidePeek();
     buildPieces(); layout(); store.save();
   }
   function finish() {
-    S.done = true; stopTimer(); store.save();
+    S.done = true; stopTimer(); hidePeek(); store.save();
     $('clearInfo').textContent = `${S.grid}×${S.grid} · 이동 ${S.moves}회 · ${fmt(S.elapsed)}`;
     $('clear').hidden = false;
   }
@@ -322,8 +318,9 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
     stopTimer();
     $('clear').hidden = true;
     layer.innerHTML = ''; preview.style.backgroundImage = '';
+    S = null; hidePeek();
     showStatus('새 그림을 불러오는 중…');
-    const grid = +$('grid').value;
+    const grid = GRID;
     try {
       const img = await fetchImage();
       S = { image: img.image, imageId: img.imageId, grid };
@@ -337,19 +334,33 @@ button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent);
   $('btnNew').onclick = () => { store.clear(); newImageGame(); };
   $('btnAgain').onclick = () => { store.clear(); newImageGame(); };
   $('btnClose').onclick = () => { $('clear').hidden = true; };
-  $('btnShuffle').onclick = () => { if (S) setupGame(S.grid); };            // 같은 그림 유지
-  $('grid').onchange = e => { if (S) setupGame(+e.target.value); };         // 같은 그림 유지
-  $('btnPreview').onclick = e => {
-    const on = !preview.classList.contains('on');
-    preview.classList.toggle('on', on); e.currentTarget.setAttribute('aria-pressed', on);
+  // ---- 원본보기: 게임당 3회, 3초간 표시 ----
+  let peekTimer = null;
+  function updatePeekBtn() {
+    const b = $('btnPreview'), left = S ? (S.peeks ?? PEEKS) : 0;
+    if (peekTimer) { b.textContent = '원본 보는 중…'; b.disabled = true; return; }
+    b.textContent = `원본보기 : ${left}회 남음`;
+    b.disabled = !S || S.done || left <= 0;
+  }
+  function hidePeek() {
+    clearTimeout(peekTimer); peekTimer = null;
+    preview.classList.remove('on'); updatePeekBtn();
+  }
+  $('btnPreview').onclick = () => {
+    if (!S || S.done || peekTimer || (S.peeks ?? PEEKS) <= 0) return;
+    S.peeks = (S.peeks ?? PEEKS) - 1; store.save();
+    preview.classList.add('on');
+    peekTimer = setTimeout(hidePeek, PEEK_MS);
+    updatePeekBtn();
   };
   let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(layout, 80); });
 
   // ---- 시작: 저장된 게임이 있으면 같은 그림으로 이어서 ----
   const saved = store.load();
   if (saved && saved.image && Array.isArray(saved.pieces) && !saved.done) {
-    S = saved; $('grid').value = String(S.grid);
-    layout(); buildPieces(); render();
+    S = saved;
+    if (S.grid !== GRID) setupGame(GRID);   // 예전 격자로 저장된 게임은 같은 그림으로 6×6 새로 섞기
+    else { buildPieces(); layout(); render(); updatePeekBtn(); }
   } else {
     layout(); newImageGame();
   }
