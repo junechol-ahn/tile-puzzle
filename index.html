@@ -48,8 +48,8 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 
-#stage { position: relative; max-width: 1280px; margin: 0 auto; display: flex; gap: 20px; align-items: flex-start; }
-#board, #tray { position: relative; flex: none; border-radius: 4px; }
+#stage { position: relative; max-width: 1280px; margin: 0 auto; }
+#board, #tray { position: absolute; border-radius: 4px; }
 #board {
   background-color: var(--slot);
   background-image:
@@ -84,6 +84,17 @@ button:disabled { opacity: .5; cursor: not-allowed; border-color: var(--line); }
 #clear p { margin: 0 0 20px; font-family: var(--font-mono); color: var(--muted); }
 #clear .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 .note { max-width: 1280px; margin: 14px auto 0; font-size: 13px; color: var(--muted); }
+/* 모바일: 화면을 위아래 반으로 나눠 위는 퍼즐판, 아래는 작업대 */
+@media (max-width: 759px) {
+  html, body { overflow: hidden; overscroll-behavior: none; }
+  body { padding-block: 10px; }
+  header { gap: 6px 12px; margin-bottom: 10px; }
+  h1 { font-size: 20px; }
+  .stats { gap: 10px; font-size: 13px; }
+  .controls { margin-left: 0; width: 100%; }
+  .controls button { flex: 1; padding: 6px 8px; }
+  .note { display: none; }
+}
 @media (prefers-reduced-motion: reduce) { .piece.snap { animation: none; } #preview { transition: none; } }
 </style>
 </head>
@@ -162,26 +173,33 @@ button:disabled { opacity: .5; cursor: not-allowed; border-color: var(--line); }
     const vw = stage.parentElement.clientWidth - parseFloat(getComputedStyle(document.body).paddingLeft) - parseFloat(getComputedStyle(document.body).paddingRight);
     const width = Math.min(vw, 1280);
     const wide = width >= 760;
-    const grid = GRID;
-    let B;
-    if (wide) B = Math.min(600, Math.floor((width - 20) / 2), Math.floor(window.innerHeight - 140));
-    else B = Math.min(600, width);
-    B = Math.max(200, Math.floor(B / grid) * grid);
+    const grid = GRID, gap = wide ? 20 : 10;
+    let B, boardPos, trayRect, stageW, stageH;
+    if (wide) {
+      B = Math.min(600, Math.floor((width - gap) / 2), Math.floor(window.innerHeight - 140));
+      B = Math.max(200, Math.floor(B / grid) * grid);
+      const trayW = Math.min(width - B - gap, 640);
+      boardPos = { x: 0, y: 0 };
+      trayRect = { x: B + gap, y: 0, w: trayW, h: B };
+      stageW = B + gap + trayW; stageH = B;
+    } else {
+      // 헤더 아래 남은 높이를 위(퍼즐판)·아래(작업대) 반씩 나눔
+      const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      const top = stage.getBoundingClientRect().top + window.scrollY;
+      const bottomPad = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
+      const avail = Math.max(320, vh - top - bottomPad);
+      const half = Math.floor((avail - gap) / 2);
+      B = Math.max(120, Math.floor(Math.min(width, half) / grid) * grid);
+      boardPos = { x: Math.floor((width - B) / 2), y: Math.floor((half - B) / 2) };
+      trayRect = { x: 0, y: half + gap, w: width, h: half };
+      stageW = width; stageH = half * 2 + gap;
+    }
     const cell = B / grid;
-    const trayW = wide ? Math.min(width - B - 20, 640) : B;
-    const trayH = wide ? B : Math.round(B * 1.05);
-    stage.style.flexDirection = wide ? 'row' : 'column';
-    stage.style.width = (wide ? B + 20 + trayW : B) + 'px';
-    stage.style.height = (wide ? B : B + 20 + trayH) + 'px';
-    board.style.width = board.style.height = B + 'px';
-    board.style.backgroundSize = `${cell}px ${cell}px`;
-    tray.style.width = trayW + 'px'; tray.style.height = trayH + 'px';
-    geo = {
-      B, cell, grid,
-      board: { x: 0, y: 0 },
-      tray: wide ? { x: B + 20, y: 0, w: trayW, h: trayH } : { x: 0, y: B + 20, w: trayW, h: trayH },
-      stageW: wide ? B + 20 + trayW : B, stageH: wide ? B : B + 20 + trayH
-    };
+    stage.style.width = stageW + 'px';
+    stage.style.height = stageH + 'px';
+    Object.assign(board.style, { left: boardPos.x + 'px', top: boardPos.y + 'px', width: B + 'px', height: B + 'px', backgroundSize: `${cell}px ${cell}px` });
+    Object.assign(tray.style, { left: trayRect.x + 'px', top: trayRect.y + 'px', width: trayRect.w + 'px', height: trayRect.h + 'px' });
+    geo = { B, cell, grid, board: boardPos, tray: trayRect, stageW, stageH };
     if (S && els.length === S.pieces.length) render();
   }
 
@@ -257,16 +275,20 @@ button:disabled { opacity: .5; cursor: not-allowed; border-color: var(--line); }
     d.removeEventListener('pointercancel', onUp);
     d.classList.remove('drag');
     drag = null;
-    S.moves++;
     const slot = slotPx(p.i);
     const tol = geo.cell * 0.4;
-    if (Math.abs(x - slot.x) < tol && Math.abs(y - slot.y) < tol) {
+    const t = geo.tray, c = geo.cell;
+    const cx = x + c / 2, cy = y + c / 2;
+    const inTray = cx >= t.x && cx <= t.x + t.w && cy >= t.y && cy <= t.y + t.h;
+    const snapped = Math.abs(x - slot.x) < tol && Math.abs(y - slot.y) < tol;
+    // 작업대 안에서 자리만 옮긴 경우는 이동 횟수에 넣지 않음
+    if (snapped || !inTray) S.moves++;
+    if (snapped) {
       p.placed = true;
       d.classList.add('snap');
       setTimeout(() => d.classList.remove('snap'), 300);
     } else {
       // 놓은 위치를 작업대 비율로 저장 (보드 위에 잘못 놓으면 작업대 가장자리로 밀어냄)
-      const t = geo.tray, c = geo.cell;
       p.x = clamp((x - t.x) / (t.w - c), 0, 1);
       p.y = clamp((y - t.y) / (t.h - c), 0, 1);
     }
@@ -353,7 +375,9 @@ button:disabled { opacity: .5; cursor: not-allowed; border-color: var(--line); }
     peekTimer = setTimeout(hidePeek, PEEK_MS);
     updatePeekBtn();
   };
-  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(layout, 80); });
+  let rz; const relayout = () => { clearTimeout(rz); rz = setTimeout(layout, 80); };
+  window.addEventListener('resize', relayout);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', relayout);
 
   // ---- 시작: 저장된 게임이 있으면 같은 그림으로 이어서 ----
   const saved = store.load();
